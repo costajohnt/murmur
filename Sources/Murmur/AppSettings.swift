@@ -128,6 +128,7 @@ enum AppSettings {
     static let hotkeyBindingKey = "hotkeyBinding"
     static let hasCompletedOnboardingKey = "hasCompletedOnboarding"
     static let silenceAutoStopSecondsKey = "silenceAutoStopSeconds"
+    static let recordIndefinitelyKey = "recordIndefinitely"
     static let brainstemURLKey = "brainstemURL"
     static let preferredInputDeviceUIDKey = "preferredInputDeviceUID"
     static let pushToTalkKey = "pushToTalk"
@@ -220,8 +221,18 @@ enum AppSettings {
     /// auto-stop. Read via `object(forKey:)` rather than `double(forKey:)` so
     /// an explicit user-chosen 0 (off) is distinguishable from an unwritten
     /// key — `double(forKey:)` returns 0.0 for both.
+    /// Reads 0 while `recordIndefinitely` is on.
     static var silenceAutoStopSeconds: Double {
-        (defaults.object(forKey: silenceAutoStopSecondsKey) as? Double) ?? defaultSilenceAutoStopSeconds
+        if recordIndefinitely { return 0 }
+        return (defaults.object(forKey: silenceAutoStopSecondsKey) as? Double) ?? defaultSilenceAutoStopSeconds
+    }
+
+    /// Opt-in: a recording runs until the user stops it, with no silence
+    /// auto-stop and no `AudioRecorder.maxRecordingSeconds` cap (~230 MB of
+    /// memory per hour). Default off. Wake-word dictations still stop on
+    /// silence, since nothing else would end them.
+    static var recordIndefinitely: Bool {
+        defaults.bool(forKey: recordIndefinitelyKey)
     }
 
     /// Base URL of the brainstem vault-capture endpoint (e.g.

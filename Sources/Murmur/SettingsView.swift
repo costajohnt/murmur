@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.hotkeyEnabledKey) private var hotkeyEnabled = false
     @AppStorage(AppSettings.hotkeyBindingKey) private var hotkeyBindingRaw = HotkeyBinding.optionSpace.rawValue
     @AppStorage(AppSettings.silenceAutoStopSecondsKey) private var silenceAutoStopSeconds = AppSettings.defaultSilenceAutoStopSeconds
+    @AppStorage(AppSettings.recordIndefinitelyKey) private var recordIndefinitely = false
     @AppStorage(AppSettings.brainstemURLKey) private var brainstemURL = ""
     @AppStorage(AppSettings.preferredInputDeviceUIDKey) private var inputDeviceUID = ""
     @AppStorage(AppSettings.pushToTalkKey) private var pushToTalk = false
@@ -317,9 +318,11 @@ struct SettingsView: View {
 
     private var silenceSection: some View {
         Section("Silence Auto-Stop") {
+            Toggle("Record indefinitely", isOn: $recordIndefinitely)
             Slider(value: $silenceAutoStopSeconds, in: 0...15, step: 1.0) {
                 Text("Silence Auto-Stop")
             }
+            .disabled(recordIndefinitely)
             Text(silenceAutoStopSummary)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -327,8 +330,11 @@ struct SettingsView: View {
     }
 
     private var silenceAutoStopSummary: String {
-        silenceAutoStopSeconds <= 0
-            ? "Off — recordings only stop when you tap the pill."
+        if recordIndefinitely {
+            return "Recordings run until you tap the pill, with no time limit (about 230 MB of memory per hour). Wake-word dictations still stop on silence."
+        }
+        return silenceAutoStopSeconds <= 0
+            ? "Off — recordings stop when you tap the pill or after \(Int(AudioRecorder.maxRecordingSeconds / 60)) minutes."
             : String(format: "Stops automatically after %.1fs of silence.", silenceAutoStopSeconds)
     }
 
