@@ -104,4 +104,14 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: AppSettings.tonePresetKey))
         XCTAssertEqual(AppSettings.tonePreset, .faithful)
     }
+
+    /// Record indefinitely is off by default and, when on, overrides the
+    /// silence slider to 0 so the recorder and hands-free path both see "off".
+    func testRecordIndefinitelyForcesSilenceAutoStopOff() {
+        defaults.set(5.0, forKey: AppSettings.silenceAutoStopSecondsKey)
+        XCTAssertFalse(AppSettings.recordIndefinitely)
+        XCTAssertEqual(AppSettings.silenceAutoStopSeconds, 5)
+        defaults.set(true, forKey: AppSettings.recordIndefinitelyKey)
+        XCTAssertEqual(AppSettings.silenceAutoStopSeconds, 0)
+    }
 }

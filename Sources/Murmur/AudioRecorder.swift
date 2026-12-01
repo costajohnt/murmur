@@ -116,6 +116,9 @@ final class AudioRecorder {
     /// Snapshotted from AppSettings at `start()` so the audio thread never
     /// touches UserDefaults mid-recording. 0 disables auto-stop.
     private var silenceAutoStopDuration: TimeInterval = 0
+    /// `maxSamples`, or unlimited while `AppSettings.recordIndefinitely` is on.
+    /// Set per recording in `resetForNewRecording`.
+    private var sampleCap = maxSamples
 
     /// Level mapping/smoothing constants: speech RMS maps to roughly
     /// -50 dB (very quiet) .. -10 dB (loud), so quiet speech still moves the
@@ -314,6 +317,7 @@ final class AudioRecorder {
         noiseFloor = nil
         didFireAutoStop = false
         silenceAutoStopDuration = silenceAutoStop
+        sampleCap = AppSettings.recordIndefinitely ? .max : Self.maxSamples
     }
 
     private func setRecordingState(_ state: RecordingState) {
@@ -544,7 +548,7 @@ final class AudioRecorder {
         guard convError == nil, let channel = out.floatChannelData else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
         let hitCap = accumulates && lock.withLock {
-            Self.append(chunk, to: &samples, cap: Self.maxSamples, didFireAutoStop: &didFireAutoStop)
+            Self.append(chunk, to: &samples, cap: sampleCap, didFireAutoStop: &didFireAutoStop)
         }
         onChunk?(chunk)
         updateLevel(chunk)
