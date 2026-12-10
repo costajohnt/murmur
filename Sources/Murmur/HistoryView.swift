@@ -139,40 +139,40 @@ private struct TranscriptRow: View {
             TranscriptBody(text: primaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Trailing hover actions.
+            // Trailing hover actions. Constant width: anything that resizes this
+            // stack re-wraps the transcript beside it.
             HStack(spacing: 8) {
-                if copied {
-                    Text("copied")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .transition(.opacity)
+                Button(action: copy) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 12))
+                        .frame(width: 16, height: 16)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Copy (stays on this Mac: not sent to Universal Clipboard or clipboard managers)")
+                .accessibilityLabel(copied ? "Copied" : "Copy")
+
+                Menu {
+                    Button("Insert at cursor") { insert() }
+                    Button("Re-clean") { reclean() }
+                        .disabled(entry.rawTranscript.isEmpty)
+                    Divider()
+                    Button("Delete", role: .destructive) { delete() }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+            }
+            .disabled(recleaning)
+            .opacity(recleaning ? 0 : 1)
+            .overlay(alignment: .trailing) {
                 if recleaning {
                     ProgressView()
                         .controlSize(.small)
-                } else {
-                    Button(action: copy) {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Copy (stays on this Mac: not sent to Universal Clipboard or clipboard managers)")
-
-                    Menu {
-                        Button("Insert at cursor") { insert() }
-                        Button("Re-clean") { reclean() }
-                            .disabled(entry.rawTranscript.isEmpty)
-                        Divider()
-                        Button("Delete", role: .destructive) { delete() }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .foregroundStyle(.secondary)
                 }
             }
             .opacity(hovering || recleaning || copied ? 1 : 0)
