@@ -153,6 +153,7 @@ final class KeyboardViewController: UIInputViewController {
         if gap > 6 { return captureFailed("no audio for 6 s") }
         if gap > 1.5 {
             meter.progress = 0
+            capture?.describeState { [weak self] in self?.measurements.text = $0 }
             return show("Microphone paused. Wait…", color: .systemOrange)
         }
         let seconds = Int(Date().timeIntervalSince(firstAudioAt))

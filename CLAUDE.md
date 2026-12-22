@@ -16,6 +16,11 @@ for features, install, permissions and model choices.
   `xcodebuild -project Murmur.xcodeproj -scheme MurmurTests -configuration Debug test CODE_SIGNING_ALLOWED=NO`
 - No Swift linter is configured.
 
+## iPhone prototype (`iOS/`, #29)
+- `MurmurPhone` (setup app) embeds `MurmurKeyboard` (dictation keyboard, iOS 26+).
+  `scripts/install-ios.sh` builds and installs it; CI only compiles it.
+- The simulator has no `SpeechTranscriber`, so dictation needs a real iPhone.
+
 ## CI / release
 - `.github/workflows/ci.yml` (macos-15, PRs and pushes to `main`): Debug build,
   `MurmurTests`, Release build, and on push `scripts/test-install.sh`.

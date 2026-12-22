@@ -60,6 +60,13 @@ final class WebAudioCapture: NSObject {
         end()
     }
 
+    /// What the page knows about a recording that went quiet, for the screen.
+    func describeState(_ show: @escaping (String) -> Void) {
+        webView.evaluateJavaScript("captureState()") { state, error in
+            show(state as? String ?? "page: \(error?.localizedDescription ?? "no answer")")
+        }
+    }
+
     private func startPage() {
         // The page stops the microphone itself after 3 s without a heartbeat,
         // so a suspended or crashed keyboard never leaves it recording.
@@ -108,6 +115,7 @@ final class WebAudioCapture: NSObject {
     window.captureHeartbeat = () => { lastHeartbeat = performance.now(); };
     let stopCurrent = () => {};
     window.stopCapture = () => stopCurrent();
+    window.captureState = () => 'idle';
     window.startCapture = async id => {
       stopCurrent();
       let stopped = false, stream, context, source, processor, watchdog;
@@ -124,6 +132,10 @@ final class WebAudioCapture: NSObject {
       };
       const fail = reason => { if (!stopped) { cleanup(); post({ type: 'failed', session: id, reason }); } };
       stopCurrent = cleanup;
+      window.captureState = () => {
+        const track = stream?.getAudioTracks()[0];
+        return `audio ${context?.state} ${context?.currentTime.toFixed(1)} s, mic ${track?.readyState}${track?.muted ? ' muted' : ''}`;
+      };
       captureHeartbeat();
       watchdog = setInterval(() => { if (performance.now() - lastHeartbeat > 3000) fail('keyboard stopped responding'); }, 500);
       try {
