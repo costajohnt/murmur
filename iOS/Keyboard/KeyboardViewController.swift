@@ -40,7 +40,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Hides Apple's own microphone key, which would sit right below ours.
+        // Asks iOS to drop its own microphone key, right below ours. The iOS 26
+        // simulator still draws it.
         hasDictationKey = true
         layOut()
         render()
@@ -154,14 +155,14 @@ final class KeyboardViewController: UIInputViewController {
 
     /// A call or another app took the microphone: keep what was already said.
     private func captureFailed(_ reason: String) {
-        if phase == .listening { return finish(cutOff: true) }
+        if phase == .listening { return finish(cutOff: reason) }
         guard phase == .starting else { return }
         abandon(reason.hasPrefix("NotAllowedError")
             ? "Open the Murmur app once and allow the microphone"
             : "Microphone unavailable (\(reason))")
     }
 
-    private func finish(cutOff: Bool = false) {
+    private func finish(cutOff: String? = nil) {
         guard let transcriber else { return }
         phase = .finishing
         clock?.invalidate()
@@ -188,8 +189,8 @@ final class KeyboardViewController: UIInputViewController {
             guard let text = try? await transcriber.finish(), self.transcriber === transcriber else { return }
             guard TranscriptGuard.isMeaningful(text) else { return fail("No speech heard") }
             words.text = text
-            showMeasurements(stoppedAt: stoppedAt)
-            deliver(text, cutOff: cutOff)
+            showMeasurements(stoppedAt: stoppedAt, cutOff: cutOff)
+            deliver(text, cutOff: cutOff != nil)
         }
     }
 
@@ -265,13 +266,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// The numbers the on-phone test reads off the screen.
-    private func showMeasurements(stoppedAt: Date) {
+    private func showMeasurements(stoppedAt: Date, cutOff: String?) {
+        // 0 in the simulator, which has no limit.
         let used = Self.footprint(), free = os_proc_available_memory()
         measurements.text = String(
-            format: "mic %.0f ms · text %.0f ms · memory %d of %d MB",
+            format: "mic %.0f ms · text %.0f ms · memory %d of %@ MB",
             (firstAudioAt ?? tappedAt).timeIntervalSince(tappedAt) * 1000,
             Date().timeIntervalSince(stoppedAt) * 1000,
-            used >> 20, (used + free) >> 20)
+            used >> 20, free > 0 ? "\((used + free) >> 20)" : "?")
+            + (cutOff.map { " · \($0)" } ?? "")
     }
 
     private static func footprint() -> Int {
@@ -321,6 +324,7 @@ final class KeyboardViewController: UIInputViewController {
         measurements.font = .preferredFont(forTextStyle: .caption2)
         measurements.textColor = .secondaryLabel
         measurements.textAlignment = .center
+        measurements.numberOfLines = 2
         meter.progressTintColor = .systemRed
 
         dictateKey.configuration?.buttonSize = .large
