@@ -22,7 +22,7 @@ final class KeyboardViewController: UIInputViewController {
     private var firstAudioAt: Date?
     private var lastAudioAt = Date()
     /// Outlives this controller: iOS makes a new one each time the keyboard opens.
-    private static var heldText: String?
+    private static var held: (text: String, until: Date)?
     private var startTimeout: Task<Void, Never>?
     private var clock: Timer?
 
@@ -31,6 +31,7 @@ final class KeyboardViewController: UIInputViewController {
     private let meter = UIProgressView(progressViewStyle: .bar)
     private let measurements = UILabel()
     private let dictateKey = UIButton(configuration: .filled())
+    private let discardKey = UIButton(configuration: .gray())
     private var globeKey: UIButton!
     private let haptics = UINotificationFeedbackGenerator()
     private let thump = UIImpactFeedbackGenerator(style: .heavy)
@@ -46,7 +47,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if phase == .idle, let text = Self.heldText { hold(text) }
+        guard phase == .idle, let held = Self.held else { return }
+        if held.until > Date() { hold(held.text) } else { Self.held = nil }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -191,25 +193,33 @@ final class KeyboardViewController: UIInputViewController {
 
     private func deliver(_ text: String, cutOff: Bool) {
         reset()
-        if let field, let currentField, field != currentField {
+        // UIKit can't always name the field. Unknown counts as moved.
+        if let field, field == currentField {
+            insert(text, cutOff: cutOff)
+        } else {
+            Self.held = (text, Date().addingTimeInterval(120))
             hold(text)
             haptics.notificationOccurred(.warning)
-        } else {
-            insert(text, cutOff: cutOff)
         }
     }
 
     private func hold(_ text: String) {
-        Self.heldText = text
         words.text = text
         phase = .holding(text: text)
-        show("You moved to another field. Tap Insert to put this here.", color: .systemOrange)
+        show("The field may have changed. Tap Insert to put this here.", color: .systemOrange)
+    }
+
+    private func discardHeld() {
+        Self.held = nil
+        words.text = nil
+        phase = .idle
+        show("Discarded")
     }
 
     private func insert(_ text: String, cutOff: Bool = false) {
         textDocumentProxy.insertText(
             DictationText.insertion(text, after: textDocumentProxy.documentContextBeforeInput))
-        Self.heldText = nil
+        Self.held = nil
         phase = .idle
         show(cutOff ? "Cut off early. Inserted what was heard." : "Inserted", color: cutOff ? .systemOrange : .systemGreen)
         haptics.notificationOccurred(cutOff ? .warning : .success)
@@ -290,6 +300,7 @@ final class KeyboardViewController: UIInputViewController {
         dictateKey.configuration = look
         dictateKey.isEnabled = phase != .finishing
         meter.isHidden = !recording
+        discardKey.isHidden = !holding
         // The whole keyboard changes colour, in case iOS mutes the haptic.
         view.backgroundColor = recording ? .systemRed.withAlphaComponent(0.2) : .clear
     }
@@ -314,6 +325,9 @@ final class KeyboardViewController: UIInputViewController {
         dictateKey.configuration?.imagePadding = 8
         dictateKey.addAction(UIAction { [weak self] _ in self?.dictateTapped() }, for: .touchUpInside)
 
+        discardKey.configuration?.title = "Discard"
+        discardKey.addAction(UIAction { [weak self] _ in self?.discardHeld() }, for: .touchUpInside)
+
         globeKey = key("globe", label: "Next keyboard")
         globeKey.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         let space = key("space", label: "Space") { [weak self] in self?.textDocumentProxy.insertText(" ") }
@@ -323,7 +337,7 @@ final class KeyboardViewController: UIInputViewController {
         row.distribution = .fillEqually
         row.spacing = 6
 
-        let stack = UIStackView(arrangedSubviews: [status, words, meter, dictateKey, row, measurements])
+        let stack = UIStackView(arrangedSubviews: [status, words, meter, discardKey, dictateKey, row, measurements])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
