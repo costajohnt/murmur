@@ -62,7 +62,7 @@ final class AudioRecorderNoiseFloorTests: XCTestCase {
         var floor: Float?
         mutating func feed(_ db: Float?, _ elapsed: TimeInterval = 0.033) {
             let raw = db.map { min(max(($0 + 50) / 40, 0), 1) } ?? 0
-            smoothed = AudioRecorder.smoothedLevel(raw, from: smoothed)
+            smoothed = AudioLevel.smoothed(raw, from: smoothed)
             floor = AudioRecorder.trackNoiseFloor(level: smoothed, floor: floor, elapsed: elapsed, dropout: db == nil)
         }
         var threshold: Float { AudioRecorder.silenceThreshold(noiseFloor: floor!) }

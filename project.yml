@@ -12,6 +12,12 @@ packages:
     # inside the signed app. Package.resolved is gitignored.
     revision: b9d43724cbdb5a980e441fd54180964e94d470f7
 
+# iPhone prototype (#29). Both bundle ids derive from one overridable setting:
+# an app id is unique across all Apple teams, so a personal team may need its own.
+settings:
+  base:
+    MURMUR_IOS_BUNDLE_ID: com.costajohnt.murmur.ios
+
 targets:
   Murmur:
     type: application
@@ -92,6 +98,8 @@ targets:
       - path: Sources/Murmur/BrainstemClient.swift
       - path: Sources/Murmur/DictationPipeline.swift
       - path: Sources/Murmur/AudioRecorder.swift
+      - path: Sources/Murmur/AudioLevel.swift
+      - path: iOS/Keyboard/DictationText.swift
       - path: Sources/Murmur/AudioInputDevice.swift
       - path: Sources/Murmur/DictationControl.swift
       - path: Sources/Murmur/WakeListenerState.swift
@@ -115,3 +123,57 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: NO
         ENABLE_APP_SANDBOX: NO
+
+  # iPhone prototype (#29): the app only grants the microphone and downloads
+  # the speech model; the keyboard dictates.
+  MurmurPhone:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: iOS/App
+      - path: iOS/Keyboard/LiveTranscriber.swift
+    dependencies:
+      - target: MurmurKeyboard
+    info:
+      path: iOS/App/Info.plist
+      properties:
+        CFBundleDisplayName: Murmur
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: "Murmur turns what you say into text on this iPhone. Audio never leaves it."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MURMUR_IOS_BUNDLE_ID)
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+
+  MurmurKeyboard:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: iOS/Keyboard
+      # Shared with the Mac app.
+      - path: Sources/Murmur/AudioLevel.swift
+      - path: Sources/Murmur/TranscriptGuard.swift
+    info:
+      path: iOS/Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Murmur
+        NSMicrophoneUsageDescription: "Murmur turns what you say into text on this iPhone. Audio never leaves it."
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            # Full Access: without it iOS gives a keyboard no microphone.
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MURMUR_IOS_BUNDLE_ID).keyboard
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic

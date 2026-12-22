@@ -120,14 +120,8 @@ final class AudioRecorder {
     /// Set per recording in `resetForNewRecording`.
     private var sampleCap = maxSamples
 
-    /// Level mapping/smoothing constants: speech RMS maps to roughly
-    /// -50 dB (very quiet) .. -10 dB (loud), so quiet speech still moves the
-    /// bars. Attack is fast (bars jump on speech onset), decay slower (no
-    /// jitter between words).
-    private static let dbFloor: Float = -50
-    private static let dbCeiling: Float = -10
-    private static let attackAlpha: Float = 0.6
-    private static let decayAlpha: Float = 0.2
+    private static let dbFloor = AudioLevel.dbFloor
+    private static let dbCeiling = AudioLevel.dbCeiling
 
     /// Near-silence, for auto-stop purposes: a small margin above dbFloor so
     /// room tone / mic hiss (which sits at the floor) doesn't need to hit
@@ -583,12 +577,12 @@ final class AudioRecorder {
         var sum: Float = 0
         for sample in chunk { sum += sample * sample }
         let rms = (sum / Float(chunk.count)).squareRoot()
-        let db = 20 * log10(max(rms, 1e-7))
-        let normalized = min(max((db - Self.dbFloor) / (Self.dbCeiling - Self.dbFloor), 0), 1)
+        let db = AudioLevel.decibels(rms: rms)
+        let normalized = AudioLevel.normalized(db: db)
         let now = Date()
         let chunkSeconds = TimeInterval(chunk.count) / Self.sampleRate
         let (level, shouldFire, floor): (Float, Bool, Float) = lock.withLock {
-            smoothedLevel = Self.smoothedLevel(normalized, from: smoothedLevel)
+            smoothedLevel = AudioLevel.smoothed(normalized, from: smoothedLevel)
             let floor = Self.trackNoiseFloor(level: smoothedLevel, floor: noiseFloor, elapsed: chunkSeconds,
                                              dropout: db <= Self.dropoutDb)
             noiseFloor = floor
@@ -628,13 +622,6 @@ final class AudioRecorder {
         guard level <= threshold else { return (false, nil) }
         let start = silenceStart ?? now
         return (now.timeIntervalSince(start) >= duration, start)
-    }
-
-    /// Meter smoothing, pure so tests can drive the recorder's level path:
-    /// fast attack (bars jump on speech onset), slower decay.
-    static func smoothedLevel(_ normalized: Float, from previous: Float) -> Float {
-        let alpha = normalized > previous ? attackAlpha : decayAlpha
-        return previous + alpha * (normalized - previous)
     }
 
     /// One step of the noise-floor tracker, pure for the same reason as

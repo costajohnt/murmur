@@ -69,3 +69,29 @@ jobs:
       - name: Test install.sh against the Release build
         if: github.event_name == 'push'
         run: scripts/test-install.sh
+
+  # Compile check only: dictation needs a real iPhone (the simulator has no
+  # SpeechTranscriber).
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build the iPhone app and keyboard
+        run: |
+          xcodebuild \
+            -project Murmur.xcodeproj \
+            -scheme MurmurPhone \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            build \
+            CODE_SIGNING_ALLOWED=NO
