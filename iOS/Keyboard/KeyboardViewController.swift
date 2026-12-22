@@ -147,8 +147,14 @@ final class KeyboardViewController: UIInputViewController {
 
     private func tick() {
         guard phase == .listening, let firstAudioAt else { return }
-        // Never count up "Listening" over a microphone that went quiet on us.
-        if Date().timeIntervalSince(lastAudioAt) > 2 { return captureFailed("no sound arriving") }
+        // Never count up "Listening" while no audio arrives. Short gaps are
+        // normal (a notification sound); a long one ends the recording.
+        let gap = Date().timeIntervalSince(lastAudioAt)
+        if gap > 6 { return captureFailed("no audio for 6 s") }
+        if gap > 1.5 {
+            meter.progress = 0
+            return show("Microphone paused. Wait…", color: .systemOrange)
+        }
         let seconds = Int(Date().timeIntervalSince(firstAudioAt))
         show(String(format: "Listening %d:%02d", seconds / 60, seconds % 60), color: .systemRed)
     }

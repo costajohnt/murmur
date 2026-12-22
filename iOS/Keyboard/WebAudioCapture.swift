@@ -110,16 +110,17 @@ final class WebAudioCapture: NSObject {
     window.stopCapture = () => stopCurrent();
     window.startCapture = async id => {
       stopCurrent();
-      let stopped = false, stream, context, processor, watchdog;
+      let stopped = false, stream, context, source, processor, watchdog;
       const session = navigator.audioSession;
       const cleanup = () => {
         if (stopped) return;
         stopped = true;
         clearInterval(watchdog);
         if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
+        source?.disconnect();
         stream?.getTracks().forEach(track => track.stop());
         context?.close().catch(() => {});
-        try { if (session) { session.onstatechange = null; session.type = 'auto'; } } catch (_) {}
+        try { if (session) { session.type = 'auto'; } } catch (_) {}
       };
       const fail = reason => { if (!stopped) { cleanup(); post({ type: 'failed', session: id, reason }); } };
       stopCurrent = cleanup;
@@ -139,9 +140,12 @@ final class WebAudioCapture: NSObject {
         if (stopped) return;
         processor = context.createScriptProcessor(1024, 1, 1);
         processor.connect(context.destination);
-        context.createMediaStreamSource(stream).connect(processor);
-        context.onstatechange = () => { if (context.state !== 'running') fail('audio ' + context.state); };
-        if (session) session.onstatechange = () => { if (session.state === 'interrupted') fail('interrupted by another app'); };
+        // Kept in a variable (and used in cleanup): WebKit may collect a node nothing refers to.
+        source = context.createMediaStreamSource(stream);
+        source.connect(processor);
+        // A notification sound is enough to interrupt this. Ask for the audio back;
+        // the keyboard ends the recording if it stays away.
+        context.onstatechange = () => { if (!stopped && context.state !== 'running') context.resume().catch(() => {}); };
         const step = context.sampleRate / targetRate;
         let position = 0, sum = 0, count = 0;
         processor.onaudioprocess = event => {
