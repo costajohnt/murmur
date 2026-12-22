@@ -5,14 +5,24 @@ import UIKit
 /// One big Dictate key plus the few keys needed around it. Everything the user
 /// must know is on screen and in the haptics; nothing depends on hearing.
 final class KeyboardViewController: UIInputViewController {
-    private enum Phase { case idle, starting, listening, finishing }
+    private enum Phase: Equatable {
+        case idle, starting, listening, finishing
+        /// Finished after the cursor moved to another field: `text` waits for
+        /// a tap, so private words never land somewhere they weren't meant for.
+        case holding(text: String)
+    }
 
     private var phase = Phase.idle { didSet { render() } }
     private var capture: WebAudioCapture?
     private var transcriber: LiveTranscriber?
     private var level: Float = 0
     private var tappedAt = Date()
+    /// The field the dictation was started in.
+    private var field: UUID?
     private var firstAudioAt: Date?
+    private var lastAudioAt = Date()
+    /// Outlives this controller: iOS makes a new one each time the keyboard opens.
+    private static var heldText: String?
     private var startTimeout: Task<Void, Never>?
     private var clock: Timer?
 
@@ -34,6 +44,11 @@ final class KeyboardViewController: UIInputViewController {
         show("Tap Dictate and speak")
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if phase == .idle, let text = Self.heldText { hold(text) }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // Load the page before the first tap so only the microphone is left to open.
@@ -45,7 +60,10 @@ final class KeyboardViewController: UIInputViewController {
         // shortcut: closing the keyboard mid-dictation drops the words, since
         // the next field may not be the one they were meant for. Hold them for
         // the user to place if this becomes more than a prototype.
-        if phase != .idle { abandon("Stopped: the keyboard closed") }
+        switch phase {
+        case .idle, .holding: break
+        case .starting, .listening, .finishing: abandon("Stopped: the keyboard closed")
+        }
     }
 
     override func viewWillLayoutSubviews() {
@@ -61,6 +79,7 @@ final class KeyboardViewController: UIInputViewController {
         case .starting: abandon("Cancelled")
         case .listening: finish()
         case .finishing: break
+        case .holding(let text): insert(text)
         }
     }
 
@@ -69,6 +88,7 @@ final class KeyboardViewController: UIInputViewController {
             return fail("Turn on Allow Full Access: Settings, General, Keyboard, Keyboards, Murmur")
         }
         tappedAt = Date()
+        field = currentField
         firstAudioAt = nil
         level = 0
         words.text = nil
@@ -112,7 +132,9 @@ final class KeyboardViewController: UIInputViewController {
                 Task { @MainActor in self?.tick() }
             }
         }
-        guard phase == .listening else { return }
+        // Still taken while finishing: the end of the last word arrives after Stop.
+        guard phase == .listening || phase == .finishing else { return }
+        lastAudioAt = Date()
         transcriber?.append(pcm)
         level = AudioLevel.smoothed(AudioLevel.normalized(db: AudioLevel.decibels(rms: rms)), from: level)
         meter.setProgress(level, animated: false)
@@ -120,38 +142,85 @@ final class KeyboardViewController: UIInputViewController {
 
     private func tick() {
         guard phase == .listening, let firstAudioAt else { return }
+        // Never count up "Listening" over a microphone that went quiet on us.
+        if Date().timeIntervalSince(lastAudioAt) > 2 { return captureFailed("no sound arriving") }
         let seconds = Int(Date().timeIntervalSince(firstAudioAt))
         show(String(format: "Listening %d:%02d", seconds / 60, seconds % 60), color: .systemRed)
     }
 
     /// A call or another app took the microphone: keep what was already said.
     private func captureFailed(_ reason: String) {
-        if phase == .listening { return finish() }
+        if phase == .listening { return finish(cutOff: true) }
+        guard phase == .starting else { return }
         abandon(reason.hasPrefix("NotAllowedError")
             ? "Open the Murmur app once and allow the microphone"
             : "Microphone unavailable (\(reason))")
     }
 
-    private func finish() {
+    private func finish(cutOff: Bool = false) {
         guard let transcriber else { return }
-        stopListening()
         phase = .finishing
+        clock?.invalidate()
         show("Writing…")
         haptics.prepare()
         let stoppedAt = Date()
         Task {
-            // nil after an error, which `onError` has already shown. A different
-            // transcriber means the keyboard closed meanwhile.
+            try? await Task.sleep(for: .milliseconds(250))
+            // Something else already ended this dictation, here and below.
+            guard self.transcriber === transcriber else { return }
+            capture?.stop()
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(10))
+                guard self.transcriber === transcriber else { return }
+                let heard = words.text ?? ""
+                transcriber.cancel()
+                guard TranscriptGuard.isMeaningful(heard) else {
+                    return fail("Speech recognition did not answer. Open the Murmur app and tap Get ready.")
+                }
+                deliver(heard, cutOff: true)
+            }
+            defer { timeout.cancel() }
+            // nil after an error, which `onError` has already shown.
             guard let text = try? await transcriber.finish(), self.transcriber === transcriber else { return }
             guard TranscriptGuard.isMeaningful(text) else { return fail("No speech heard") }
-            textDocumentProxy.insertText(
-                DictationText.insertion(text, after: textDocumentProxy.documentContextBeforeInput))
             words.text = text
-            reset()
-            show("Inserted", color: .systemGreen)
             showMeasurements(stoppedAt: stoppedAt)
-            haptics.notificationOccurred(.success)
+            deliver(text, cutOff: cutOff)
         }
+    }
+
+    private func deliver(_ text: String, cutOff: Bool) {
+        reset()
+        if let field, let currentField, field != currentField {
+            hold(text)
+            haptics.notificationOccurred(.warning)
+        } else {
+            insert(text, cutOff: cutOff)
+        }
+    }
+
+    private func hold(_ text: String) {
+        Self.heldText = text
+        words.text = text
+        phase = .holding(text: text)
+        show("You moved to another field. Tap Insert to put this here.", color: .systemOrange)
+    }
+
+    private func insert(_ text: String, cutOff: Bool = false) {
+        textDocumentProxy.insertText(
+            DictationText.insertion(text, after: textDocumentProxy.documentContextBeforeInput))
+        Self.heldText = nil
+        phase = .idle
+        show(cutOff ? "Cut off early. Inserted what was heard." : "Inserted", color: cutOff ? .systemOrange : .systemGreen)
+        haptics.notificationOccurred(cutOff ? .warning : .success)
+    }
+
+    /// `documentIdentifier` is declared non-optional, but UIKit can return nil
+    /// for it, which traps in Swift. Key-value coding reads it safely.
+    private var currentField: UUID? {
+        guard let proxy = textDocumentProxy as? NSObject,
+              proxy.responds(to: NSSelectorFromString("documentIdentifier")) else { return nil }
+        return proxy.value(forKey: "documentIdentifier") as? UUID
     }
 
     private func abandon(_ message: String) {
@@ -165,16 +234,12 @@ final class KeyboardViewController: UIInputViewController {
         haptics.notificationOccurred(.error)
     }
 
-    private func stopListening() {
+    private func reset() {
         startTimeout?.cancel()
         clock?.invalidate()
         clock = nil
         capture?.stop()
         meter.progress = 0
-    }
-
-    private func reset() {
-        stopListening()
         transcriber = nil
         phase = .idle
     }
@@ -210,19 +275,23 @@ final class KeyboardViewController: UIInputViewController {
 
     private func render() {
         let recording = phase == .listening
+        let holding = if case .holding = phase { true } else { false }
         var look = dictateKey.configuration ?? .filled()
         look.title = switch phase {
         case .idle: "Dictate"
         case .starting: "Cancel"
         case .listening: "Stop"
         case .finishing: "Writing…"
+        case .holding: "Insert"
         }
-        look.image = UIImage(systemName: recording ? "stop.fill" : "mic.fill")
+        look.image = UIImage(systemName: recording ? "stop.fill" : holding ? "text.insert" : "mic.fill")
         look.baseBackgroundColor = recording ? .systemRed : .systemBlue
         look.showsActivityIndicator = phase == .starting || phase == .finishing
         dictateKey.configuration = look
         dictateKey.isEnabled = phase != .finishing
         meter.isHidden = !recording
+        // The whole keyboard changes colour, in case iOS mutes the haptic.
+        view.backgroundColor = recording ? .systemRed.withAlphaComponent(0.2) : .clear
     }
 
     private func layOut() {

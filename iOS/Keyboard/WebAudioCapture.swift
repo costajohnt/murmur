@@ -19,6 +19,8 @@ final class WebAudioCapture: NSObject {
     private(set) var isCapturing = false
     private let webView: WKWebView
     private var isLoaded = false
+    /// Tells a late message from the previous recording apart from this one's.
+    private var session = 0
     private var heartbeat: Timer?
 
     /// The web view must be in the window: WebKit throttles a detached one.
@@ -49,13 +51,13 @@ final class WebAudioCapture: NSObject {
     func start() {
         guard !isCapturing else { return }
         isCapturing = true
+        session += 1
         if isLoaded { startPage() }
     }
 
     func stop() {
         guard isCapturing else { return }
         end()
-        webView.evaluateJavaScript("stopCapture(); 0")
     }
 
     private func startPage() {
@@ -64,13 +66,14 @@ final class WebAudioCapture: NSObject {
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.webView.evaluateJavaScript("captureHeartbeat(); 0") }
         }
-        webView.evaluateJavaScript("startCapture(); 0")
+        webView.evaluateJavaScript("startCapture(\(session)); 0")
     }
 
     private func end() {
         isCapturing = false
         heartbeat?.invalidate()
         heartbeat = nil
+        webView.evaluateJavaScript("stopCapture(); 0")
     }
 
     private func fail(_ reason: String) {
@@ -86,9 +89,10 @@ final class WebAudioCapture: NSObject {
             isLoaded = true
             if isCapturing { startPage() }
         case "audio":
-            guard isCapturing, let encoded = message["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
+            guard isCapturing, message["session"] as? Int == session, let encoded = message["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
             onAudio?(data, (message["rms"] as? NSNumber)?.floatValue ?? 0)
         case "failed":
+            guard message["session"] as? Int == session else { return }
             fail(message["reason"] as? String ?? "unknown")
         default:
             break
@@ -104,7 +108,7 @@ final class WebAudioCapture: NSObject {
     window.captureHeartbeat = () => { lastHeartbeat = performance.now(); };
     let stopCurrent = () => {};
     window.stopCapture = () => stopCurrent();
-    window.startCapture = async () => {
+    window.startCapture = async id => {
       stopCurrent();
       let stopped = false, stream, context, processor, watchdog;
       const session = navigator.audioSession;
@@ -117,8 +121,10 @@ final class WebAudioCapture: NSObject {
         context?.close().catch(() => {});
         try { if (session) { session.onstatechange = null; session.type = 'auto'; } } catch (_) {}
       };
-      const fail = reason => { if (!stopped) { cleanup(); post({ type: 'failed', reason }); } };
+      const fail = reason => { if (!stopped) { cleanup(); post({ type: 'failed', session: id, reason }); } };
       stopCurrent = cleanup;
+      captureHeartbeat();
+      watchdog = setInterval(() => { if (performance.now() - lastHeartbeat > 3000) fail('keyboard stopped responding'); }, 500);
       try {
         try { if (session) session.type = 'play-and-record'; } catch (_) {}
         const opened = await navigator.mediaDevices.getUserMedia({
@@ -136,8 +142,6 @@ final class WebAudioCapture: NSObject {
         context.createMediaStreamSource(stream).connect(processor);
         context.onstatechange = () => { if (context.state !== 'running') fail('audio ' + context.state); };
         if (session) session.onstatechange = () => { if (session.state === 'interrupted') fail('interrupted by another app'); };
-        captureHeartbeat();
-        watchdog = setInterval(() => { if (performance.now() - lastHeartbeat > 3000) fail('keyboard stopped responding'); }, 500);
         const step = context.sampleRate / targetRate;
         let position = 0, sum = 0, count = 0;
         processor.onaudioprocess = event => {
@@ -146,13 +150,13 @@ final class WebAudioCapture: NSObject {
           let written = 0, energy = 0;
           for (const sample of input) {
             energy += sample * sample; sum += sample; count += 1; position += 1;
-            if (position >= step) {
-              position -= step;
-              output[written++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
-              sum = 0; count = 0;
-            }
+            if (position < step) continue;
+            const average = Math.max(-1, Math.min(1, sum / count)) * 32767;
+            sum = 0; count = 0;
+            // More than once when the microphone runs below 16 kHz.
+            for (; position >= step; position -= step) output[written++] = average;
           }
-          if (written > 0) post({ type: 'audio', data: encode(output.subarray(0, written)), rms: Math.sqrt(energy / input.length) });
+          if (written > 0) post({ type: 'audio', session: id, data: encode(output.subarray(0, written)), rms: Math.sqrt(energy / input.length) });
         };
       } catch (error) {
         fail(error.name + ': ' + error.message);
