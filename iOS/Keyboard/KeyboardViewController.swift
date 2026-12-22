@@ -40,6 +40,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Hides Apple's own microphone key, which would sit right below ours.
+        hasDictationKey = true
         layOut()
         render()
         show("Tap Dictate and speak")
