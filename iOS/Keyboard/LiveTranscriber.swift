@@ -101,11 +101,14 @@ final class LiveTranscriber {
         do {
             let end = try await analyzer.analyzeSequence(audio.compactMap { converter.convert($0).map(AnalyzerInput.init) })
             try Task.checkCancellation()
-            if let end {
-                try await analyzer.finalizeAndFinish(through: end)
-            } else {
+            guard let end else {
+                // No audio came. The results stream does not end in this case
+                // (macOS 27.2), so awaiting the reader would hang.
+                reader.cancel()
                 await analyzer.cancelAndFinishNow()
+                return ""
             }
+            try await analyzer.finalizeAndFinish(through: end)
             return try await reader.value
         } catch {
             reader.cancel()
